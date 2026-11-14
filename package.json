@@ -1,0 +1,36 @@
+{
+  "name": "studify-ca-desktop",
+  "productName": "Studify CA",
+  "version": "1.0.0",
+  "description": "Studify CA desktop app for Windows",
+  "main": "main.js",
+  "author": "Studify CA",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never"
+  },
+  "devDependencies": {
+    "electron": "33.2.1",
+    "electron-builder": "25.1.8"
+  },
+  "build": {
+    "appId": "com.studifyca.desktop",
+    "productName": "Studify CA",
+    "directories": { "output": "dist" },
+    "files": ["main.js", "preload.js", "offline.html", "icon.png", "package.json"],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "icon": "icon.png",
+      "artifactName": "Studify-CA-Setup.${ext}"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Studify CA"
+    }
+  }
+}
