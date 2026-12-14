@@ -4,7 +4,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 // so only the Studify CA app can use this bridge.
 contextBridge.exposeInMainWorld('studifyDesktop', {
   isDesktop: true,
-  version: '1.0.0',
+  version: '1.1.0',
   onActive: (cb) => {
     ipcRenderer.removeAllListeners('studify:active');
     ipcRenderer.on('studify:active', (_e, a) => { try { cb(a); } catch (e) {} });
@@ -13,5 +13,9 @@ contextBridge.exposeInMainWorld('studifyDesktop', {
   notify: (title, body) => ipcRenderer.invoke('studify:notify', String(title || ''), String(body || '')),
   setAutoStart: (v) => ipcRenderer.invoke('studify:setauto', !!v),
   getAutoStart: () => ipcRenderer.invoke('studify:getauto'),
-  focusWindow: () => ipcRenderer.invoke('studify:focus')
+  focusWindow: () => ipcRenderer.invoke('studify:focus'),
+  showBlocker: (opts) => ipcRenderer.invoke('studify:block', opts || {}),
+  hideBlocker: () => ipcRenderer.invoke('studify:unblock'),
+  minimizeWindow: (hwnd) => ipcRenderer.invoke('studify:minwin', hwnd),
+  closeApp: (proc) => ipcRenderer.invoke('studify:closeapp', String(proc || ''))
 });
