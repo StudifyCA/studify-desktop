@@ -155,34 +155,36 @@ function onLine(line) {
   }
   if (now - lastSave > 30000) { lastSave = now; saveUsage(); }
   if (win && !win.isDestroyed()) {
+    const isBlocker = !!(blockerWin && !blockerWin.isDestroyed() && (title.includes('Studify Focus Lock') || blockerWin.isFocused()));
     win.webContents.send('studify:active', {
-      proc: low, title: title.slice(0, 140), url: rawUrl.slice(0, 220), host, hwnd, self, idle, dt
+      proc: low, title: title.slice(0, 140), url: rawUrl.slice(0, 220), host, hwnd, self, isBlocker, idle, dt
     });
   }
 }
 
 /* ---------------- full-screen black overlay blocker ---------------- */
+let blockerClosing = false;
 function blockerHtml(opts) {
   const esc = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const target = esc(opts.site ? `${opts.site} (${opts.app || 'Browser'})` : (opts.app || 'Distracting app'));
   const title = esc(opts.title || '');
   const soundOn = opts.sound !== false;
-  return `<!doctype html><html><head><meta charset="utf-8"><style>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>Studify Focus Lock</title><style>
     *{box-sizing:border-box;user-select:none}
     body{margin:0;height:100vh;background:#020617;color:#f8fafc;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;display:flex;align-items:center;justify-content:center;text-align:center;padding:32px}
-    .box{max-width:560px;background:#0f172a;border:1.5px solid #6366f1;border-radius:24px;padding:36px 32px;box-shadow:0 24px 80px rgba(0,0,0,.75)}
+    .box{max-width:560px;background:#0f172a;border:1.5px solid #ef4444;border-radius:24px;padding:36px 32px;box-shadow:0 24px 80px rgba(0,0,0,.75)}
     .ico{font-size:52px;margin-bottom:12px}
-    h1{margin:0 0 10px;font-size:28px;font-weight:800}
-    .tag{display:inline-block;padding:6px 14px;border-radius:99px;background:rgba(239,68,68,.16);color:#fca5a5;border:1px solid rgba(239,68,68,.4);font-size:14px;font-weight:700;margin-bottom:12px}
-    p{margin:0 0 24px;color:#94a3b8;font-size:15px;line-height:1.55}
-    .btn{padding:13px 28px;border:0;border-radius:99px;background:#6366f1;color:#fff;font-size:15px;font-weight:700;cursor:pointer;box-shadow:0 10px 24px rgba(99,102,241,.4)}
+    h1{margin:0 0 10px;font-size:30px;font-weight:800;color:#fff}
+    .tag{display:inline-block;padding:6px 14px;border-radius:99px;background:rgba(239,68,68,.18);color:#fca5a5;border:1px solid rgba(239,68,68,.45);font-size:14px;font-weight:700;margin-bottom:14px}
+    p{margin:0 0 24px;color:#cbd5e1;font-size:15px;line-height:1.55}
+    .btn{padding:14px 30px;border:0;border-radius:99px;background:#6366f1;color:#fff;font-size:15px;font-weight:700;cursor:pointer;box-shadow:0 10px 24px rgba(99,102,241,.45)}
     .btn:hover{filter:brightness(1.1)}
   </style></head><body><div class="box">
-    <div class="ico">🔒</div>
-    <h1>Stay Focused</h1>
+    <div class="ico">⛔</div>
+    <h1>Focus Broken</h1>
     <div class="tag">Blocked: ${target}</div>
-    <p>${title ? title + '<br/><br/>' : ''}Strict Focus is ON in Studify CA. Return to your study session to continue.</p>
-    <button class="btn" onclick="window.close()">Return to Studify CA</button>
+    <p>${title ? title + '<br/><br/>' : ''}You switched to another app while your study timer was running. Distracting apps are blocked.<br/>Go back to Studify to resume or end your session.</p>
+    <button class="btn" onclick="window.close()">Back to Studify</button>
   </div>
   <script>
     if (${soundOn}) {
@@ -199,13 +201,16 @@ function blockerHtml(opts) {
 }
 
 function showBlocker(opts = {}) {
+  blockerClosing = false;
   if (blockerWin && !blockerWin.isDestroyed()) {
     blockerWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(blockerHtml(opts)));
+    blockerWin.setAlwaysOnTop(true, 'screen-saver');
     blockerWin.show();
     blockerWin.focus();
     return true;
   }
   blockerWin = new BrowserWindow({
+    title: 'Studify Focus Lock',
     fullscreen: true,
     alwaysOnTop: true,
     frame: false,
@@ -213,20 +218,33 @@ function showBlocker(opts = {}) {
     backgroundColor: '#020617',
     resizable: false,
     minimizable: false,
+    movable: false,
     icon: path.join(__dirname, 'icon.png'),
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   blockerWin.setAlwaysOnTop(true, 'screen-saver');
   blockerWin.setVisibleOnAllWorkspaces(true);
   blockerWin.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(blockerHtml(opts)));
+  blockerWin.on('blur', () => {
+    if (!blockerClosing && !quitting && blockerWin && !blockerWin.isDestroyed() && (!win || !win.isFocused())) {
+      setTimeout(() => {
+        if (!blockerClosing && !quitting && blockerWin && !blockerWin.isDestroyed()) {
+          try { blockerWin.setAlwaysOnTop(true, 'screen-saver'); blockerWin.show(); blockerWin.focus(); } catch (e) {}
+        }
+      }, 150);
+    }
+  });
+  blockerWin.on('close', () => { blockerClosing = true; });
   blockerWin.on('closed', () => {
     blockerWin = null;
+    blockerClosing = false;
     if (!quitting) showWin();
   });
   return true;
 }
 
 function hideBlocker() {
+  blockerClosing = true;
   if (blockerWin && !blockerWin.isDestroyed()) {
     try { blockerWin.destroy(); } catch (e) {}
     blockerWin = null;
