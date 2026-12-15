@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, shell, Notification } = require('electron');
 const { spawn, execFile } = require('child_process');
+const https = require('https');
 const path = require('path');
 const fs = require('fs');
 
@@ -329,6 +330,114 @@ ipcMain.handle('studify:block', (_e, opts) => showBlocker(opts || {}));
 ipcMain.handle('studify:unblock', () => hideBlocker());
 ipcMain.handle('studify:minwin', (_e, hwnd) => minimizeHwnd(hwnd));
 ipcMain.handle('studify:closeapp', (_e, proc) => closeBlockedProc(proc));
+
+/* ---------------- in-app auto-updater ---------------- */
+let updCache = null, updBusy = false;
+function cmpVer(a, b) {
+  const pa = String(a || '0').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '0').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d) return d;
+  }
+  return 0;
+}
+function sendUpd(payload) {
+  if (win && !win.isDestroyed()) {
+    try { win.webContents.send('studify:update', payload); } catch (e) {}
+  }
+}
+function httpsGetStream(url, redirectsLeft = 6) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, {
+      headers: { 'User-Agent': 'StudifyCA-Desktop/' + app.getVersion(), Accept: 'application/vnd.github+json' }
+    }, (res) => {
+      if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirectsLeft > 0) {
+        res.resume();
+        const nextUrl = new URL(res.headers.location, url).toString();
+        return resolve(httpsGetStream(nextUrl, redirectsLeft - 1));
+      }
+      if (res.statusCode >= 400) {
+        res.resume();
+        return reject(new Error('HTTP ' + res.statusCode));
+      }
+      resolve(res);
+    });
+    req.setTimeout(25000, () => { req.destroy(new Error('Request timed out')); });
+    req.on('error', reject);
+  });
+}
+async function checkDesktopUpdate() {
+  const current = app.getVersion();
+  const res = await httpsGetStream('https://api.github.com/repos/StudifyCA/studify-desktop/releases/latest');
+  const raw = await new Promise((resolve, reject) => {
+    let s = '';
+    res.setEncoding('utf8');
+    res.on('data', (c) => { s += c; });
+    res.on('end', () => resolve(s));
+    res.on('error', reject);
+  });
+  const rel = JSON.parse(raw);
+  const asset = (rel.assets || []).find((a) => /Studify-CA-Setup\.exe$/i.test(a.name || '')) || (rel.assets || [])[0];
+  if (!asset || !asset.browser_download_url) return { available: false, current };
+  const m = String(rel.body || '').match(/appVersion:([0-9]+\.[0-9]+\.[0-9]+)/i);
+  const latest = m ? m[1] : '';
+  const available = !!(latest && cmpVer(latest, current) > 0);
+  updCache = { available, current, latest: latest || rel.tag_name || current, tag: rel.tag_name || '', url: asset.browser_download_url, size: asset.size || 0 };
+  return updCache;
+}
+async function installDesktopUpdate() {
+  if (updBusy) return { ok: false, error: 'Update already in progress' };
+  updBusy = true;
+  try {
+    const info = (updCache && updCache.available) ? updCache : await checkDesktopUpdate();
+    if (!info || !info.available || !info.url) { updBusy = false; return { ok: false, error: 'No newer update available' }; }
+    const setupPath = path.join(app.getPath('temp'), `Studify-CA-Setup-${info.latest}.exe`);
+    const partPath = setupPath + '.part';
+    try { if (fs.existsSync(partPath)) fs.unlinkSync(partPath); } catch (e) {}
+    sendUpd({ state: 'downloading', percent: 0, version: info.latest });
+    const res = await httpsGetStream(info.url);
+    const total = Number(res.headers['content-length']) || info.size || 0;
+    await new Promise((resolve, reject) => {
+      const ws = fs.createWriteStream(partPath);
+      let got = 0, lastPct = -1;
+      res.on('data', (chunk) => {
+        got += chunk.length;
+        if (total > 0) {
+          const pct = Math.min(99, Math.floor((got * 100) / total));
+          if (pct !== lastPct && (pct - lastPct >= 2 || pct >= 99)) {
+            lastPct = pct;
+            sendUpd({ state: 'downloading', percent: pct, version: info.latest });
+          }
+        }
+      });
+      res.pipe(ws);
+      ws.on('finish', () => ws.close(resolve));
+      ws.on('error', reject);
+      res.on('error', reject);
+    });
+    const st = fs.statSync(partPath);
+    if (st.size < 1024 * 1024) throw new Error('Downloaded installer incomplete');
+    try { if (fs.existsSync(setupPath)) fs.unlinkSync(setupPath); } catch (e) {}
+    fs.renameSync(partPath, setupPath);
+    sendUpd({ state: 'installing', percent: 100, version: info.latest });
+    const exePath = app.getPath('exe');
+    const ps = `Start-Sleep -Milliseconds 700; Start-Process -FilePath '${setupPath.replace(/'/g, "''")}' -ArgumentList '/S' -Wait; Start-Process -FilePath '${exePath.replace(/'/g, "''")}'`;
+    spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ps], {
+      detached: true, stdio: 'ignore', windowsHide: true
+    }).unref();
+    setTimeout(() => { quitting = true; app.quit(); }, 300);
+    return { ok: true, version: info.latest };
+  } catch (e) {
+    updBusy = false;
+    sendUpd({ state: 'error', percent: 0, error: String(e && e.message || 'Update failed') });
+    return { ok: false, error: String(e && e.message || 'Update failed') };
+  }
+}
+ipcMain.handle('studify:checkupdate', async () => {
+  try { return await checkDesktopUpdate(); } catch (e) { return { available: false, current: app.getVersion(), error: String(e && e.message || 'Check failed') }; }
+});
+ipcMain.handle('studify:installupdate', () => installDesktopUpdate());
 
 /* ---------------- start ---------------- */
 app.whenReady().then(() => {
