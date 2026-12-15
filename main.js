@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Tray, Menu, ipcMain, shell, Notification, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, Notification } = require('electron');
 const { spawn, execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -6,7 +6,7 @@ const fs = require('fs');
 const APP_URL = 'https://studifyca.github.io/Studify/';
 const APP_HOST = 'studifyca.github.io';
 
-let win = null, blockerWin = null, tray = null, quitting = false, tracker = null, trayHinted = false;
+let win = null, blockerWin = null, quitting = false, tracker = null;
 
 if (!app.requestSingleInstanceLock()) { app.quit(); }
 app.on('second-instance', () => showWin());
@@ -286,7 +286,9 @@ function createWin() {
     }
   });
   win.setMenuBarVisibility(false);
-  win.loadURL(APP_URL);
+  win.webContents.session.clearCache().catch(() => {}).finally(() => {
+    if (win && !win.isDestroyed()) win.loadURL(APP_URL);
+  });
   win.webContents.on('did-fail-load', (_e, code, _d, url, isMain) => {
     if (isMain && code !== -3) win.loadFile(path.join(__dirname, 'offline.html'));
   });
@@ -296,27 +298,11 @@ function createWin() {
     if (url.startsWith('file:')) return;
     if (!isApp(url)) { e.preventDefault(); if (/^https?:/i.test(url)) shell.openExternal(url); }
   });
-  win.on('close', (e) => {
-    if (quitting) return;
-    e.preventDefault(); win.hide();
-    if (!trayHinted && Notification.isSupported()) {
-      trayHinted = true;
-      new Notification({ title: 'Studify CA is still running', body: 'It keeps tracking in the tray. Right-click the tray icon to quit.' }).show();
-    }
+  win.on('close', () => {
+    quitting = true;
+    hideBlocker();
   });
   win.on('closed', () => { win = null; });
-}
-function createTray() {
-  let img = nativeImage.createFromPath(path.join(__dirname, 'icon.png'));
-  if (!img.isEmpty()) img = img.resize({ width: 16, height: 16 });
-  tray = new Tray(img);
-  tray.setToolTip('Studify CA');
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Open Studify CA', click: showWin },
-    { type: 'separator' },
-    { label: 'Quit', click: () => { quitting = true; app.quit(); } }
-  ]));
-  tray.on('click', showWin);
 }
 
 /* ---------------- IPC ---------------- */
@@ -347,10 +333,9 @@ ipcMain.handle('studify:closeapp', (_e, proc) => closeBlockedProc(proc));
 /* ---------------- start ---------------- */
 app.whenReady().then(() => {
   loadUsage();
-  createTray();
   createWin();
-  if (process.argv.includes('--hidden') && win) win.hide();
+  if (process.argv.includes('--hidden') && win) win.minimize();
   startTracker();
 });
 app.on('before-quit', () => { quitting = true; saveUsage(); hideBlocker(); try { if (tracker) tracker.kill(); } catch (e) {} });
-app.on('window-all-closed', () => { /* stay alive in tray */ });
+app.on('window-all-closed', () => { quitting = true; app.quit(); });

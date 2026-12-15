@@ -1,7 +1,7 @@
 {
   "name": "studify-ca-desktop",
   "productName": "Studify CA",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Studify CA desktop app for Windows",
   "main": "main.js",
   "author": "Studify CA",
