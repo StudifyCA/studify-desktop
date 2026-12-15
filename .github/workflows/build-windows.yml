@@ -16,6 +16,10 @@ jobs:
           node-version: 20
       - name: Install
         run: npm install
+      - name: Stamp build number
+        shell: bash
+        run: |
+          node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json','utf8'));p.version='1.0.0';p.buildNumber=${{ github.run_number }};fs.writeFileSync('package.json',JSON.stringify(p,null,2));"
       - name: Build
         run: npm run dist
       - name: Publish release
@@ -24,4 +28,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           PKG_VER=$(node -p "require('./package.json').version")
-          gh release create "v1.0.${{ github.run_number }}" dist/Studify-CA-Setup.exe --title "Studify CA for Windows v1.0.${{ github.run_number }}" --notes "appVersion:${PKG_VER} — Download Studify-CA-Setup.exe and run it."
+          gh release create "v1.0.${{ github.run_number }}" dist/Studify-CA-Setup.exe --title "Studify CA for Windows v1.0.${{ github.run_number }}" --notes "appVersion:${PKG_VER} appBuild:${{ github.run_number }} — Download Studify-CA-Setup.exe and run it."
