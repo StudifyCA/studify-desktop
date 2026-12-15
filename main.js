@@ -347,7 +347,7 @@ function sendUpd(payload) {
     try { win.webContents.send('studify:update', payload); } catch (e) {}
   }
 }
-function httpsGetStream(url, redirectsLeft = 6) {
+function httpsGetStream(url, redirectsLeft = 6, timeoutMs = 25000) {
   return new Promise((resolve, reject) => {
     const req = https.get(url, {
       headers: { 'User-Agent': 'StudifyCA-Desktop/' + app.getVersion(), Accept: 'application/vnd.github+json' }
@@ -355,7 +355,7 @@ function httpsGetStream(url, redirectsLeft = 6) {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location && redirectsLeft > 0) {
         res.resume();
         const nextUrl = new URL(res.headers.location, url).toString();
-        return resolve(httpsGetStream(nextUrl, redirectsLeft - 1));
+        return resolve(httpsGetStream(nextUrl, redirectsLeft - 1, timeoutMs));
       }
       if (res.statusCode >= 400) {
         res.resume();
@@ -363,7 +363,7 @@ function httpsGetStream(url, redirectsLeft = 6) {
       }
       resolve(res);
     });
-    req.setTimeout(25000, () => { req.destroy(new Error('Request timed out')); });
+    req.setTimeout(timeoutMs, () => { req.destroy(new Error('Request timed out')); });
     req.on('error', reject);
   });
 }
@@ -400,7 +400,7 @@ async function installDesktopUpdate() {
     const partPath = setupPath + '.part';
     try { if (fs.existsSync(partPath)) fs.unlinkSync(partPath); } catch (e) {}
     sendUpd({ state: 'downloading', percent: 0, version: info.latest });
-    const res = await httpsGetStream(info.url);
+    const res = await httpsGetStream(info.url, 6, 120000);
     const total = Number(res.headers['content-length']) || info.size || 0;
     await new Promise((resolve, reject) => {
       const ws = fs.createWriteStream(partPath);
@@ -426,8 +426,20 @@ async function installDesktopUpdate() {
     fs.renameSync(partPath, setupPath);
     sendUpd({ state: 'installing', percent: 100, version: info.latest });
     const exePath = app.getPath('exe');
-    const ps = `Start-Sleep -Milliseconds 700; Start-Process -FilePath '${setupPath.replace(/'/g, "''")}' -ArgumentList '/S' -Wait; Start-Process -FilePath '${exePath.replace(/'/g, "''")}'`;
-    spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', ps], {
+    const exeName = path.basename(exePath, '.exe').replace(/'/g, "''");
+    const psScript = path.join(app.getPath('temp'), 'studify-run-update.ps1');
+    const psBody = [
+      "for ($i = 0; $i -lt 12; $i++) {",
+      "  Start-Sleep -Milliseconds 300",
+      `  if (-not (Get-Process -Name '${exeName}' -ErrorAction SilentlyContinue)) { break }`,
+      "}",
+      `Get-Process -Name '${exeName}' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue`,
+      "Start-Sleep -Milliseconds 400",
+      `Start-Process -FilePath '${setupPath.replace(/'/g, "''")}' -ArgumentList '/S' -Wait`,
+      `Start-Process -FilePath '${exePath.replace(/'/g, "''")}'`
+    ].join('\r\n');
+    fs.writeFileSync(psScript, '\uFEFF' + psBody, 'utf8');
+    spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', psScript], {
       detached: true, stdio: 'ignore', windowsHide: true
     }).unref();
     setTimeout(() => { quitting = true; app.quit(); }, 300);
