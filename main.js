@@ -367,8 +367,10 @@ function httpsGetStream(url, redirectsLeft = 6) {
     req.on('error', reject);
   });
 }
+const PKG = (() => { try { return require('./package.json'); } catch (e) { return {}; } })();
+const LOCAL_BUILD = Number(PKG.buildNumber) || 6;
 async function checkDesktopUpdate() {
-  const current = app.getVersion();
+  const current = app.getVersion() || '1.0.0';
   const res = await httpsGetStream('https://api.github.com/repos/StudifyCA/studify-desktop/releases/latest');
   const raw = await new Promise((resolve, reject) => {
     let s = '';
@@ -380,10 +382,12 @@ async function checkDesktopUpdate() {
   const rel = JSON.parse(raw);
   const asset = (rel.assets || []).find((a) => /Studify-CA-Setup\.exe$/i.test(a.name || '')) || (rel.assets || [])[0];
   if (!asset || !asset.browser_download_url) return { available: false, current };
-  const m = String(rel.body || '').match(/appVersion:([0-9]+\.[0-9]+\.[0-9]+)/i);
-  const latest = m ? m[1] : '';
-  const available = !!(latest && cmpVer(latest, current) > 0);
-  updCache = { available, current, latest: latest || rel.tag_name || current, tag: rel.tag_name || '', url: asset.browser_download_url, size: asset.size || 0 };
+  const mb = String(rel.body || '').match(/appBuild:(\d+)/i) || String(rel.tag_name || '').match(/v1\.0\.(\d+)/i);
+  const remoteBuild = mb ? parseInt(mb[1], 10) : 0;
+  const mv = String(rel.body || '').match(/appVersion:([0-9]+\.[0-9]+\.[0-9]+)/i);
+  const latest = (mv && mv[1]) || current;
+  const available = !!(remoteBuild ? remoteBuild > LOCAL_BUILD : cmpVer(latest, current) > 0);
+  updCache = { available, current, latest, build: remoteBuild, localBuild: LOCAL_BUILD, tag: rel.tag_name || '', url: asset.browser_download_url, size: asset.size || 0 };
   return updCache;
 }
 async function installDesktopUpdate() {
