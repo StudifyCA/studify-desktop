@@ -396,7 +396,7 @@ async function installDesktopUpdate(force = false) {
   try {
     const info = (updCache && (updCache.available || (force && updCache.url))) ? updCache : await checkDesktopUpdate();
     if (!info || (!info.available && !force) || !info.url) { updBusy = false; return { ok: false, error: 'No newer update available' }; }
-    const setupPath = path.join(app.getPath('temp'), `Studify-CA-Setup-${info.latest}.exe`);
+    const setupPath = path.join(app.getPath('temp'), `Studify-CA-Setup-${info.latest}-b${info.build || 0}.exe`);
     const partPath = setupPath + '.part';
     try { if (fs.existsSync(partPath)) fs.unlinkSync(partPath); } catch (e) {}
     sendUpd({ state: 'downloading', percent: 0, version: info.latest });
@@ -425,24 +425,65 @@ async function installDesktopUpdate(force = false) {
     try { if (fs.existsSync(setupPath)) fs.unlinkSync(setupPath); } catch (e) {}
     fs.renameSync(partPath, setupPath);
     sendUpd({ state: 'installing', percent: 100, version: info.latest });
+    hideBlocker();
+    try { if (tracker) { tracker.kill(); tracker = null; } } catch (e) {}
     const exePath = app.getPath('exe');
+    const installDir = path.dirname(exePath);
     const exeName = path.basename(exePath, '.exe').replace(/'/g, "''");
+    const logPath = path.join(app.getPath('temp'), 'studify-update.log');
     const psScript = path.join(app.getPath('temp'), 'studify-run-update.ps1');
+    const q = (s) => String(s || '').replace(/'/g, "''");
     const psBody = [
-      "for ($i = 0; $i -lt 12; $i++) {",
-      "  Start-Sleep -Milliseconds 300",
+      `$log = '${q(logPath)}'`,
+      `Set-Content -Path $log -Value ("$(Get-Date -Format 'HH:mm:ss') Updater started") -ErrorAction SilentlyContinue`,
+      `function Log($m) { Add-Content -Path $log -Value ("$(Get-Date -Format 'HH:mm:ss') " + $m) -ErrorAction SilentlyContinue }`,
+      `$exe = '${q(exePath)}'`,
+      `$dir = '${q(installDir)}'`,
+      `$setup = '${q(setupPath)}'`,
+      `for ($i = 0; $i -lt 20; $i++) {`,
+      `  Start-Sleep -Milliseconds 300`,
       `  if (-not (Get-Process -Name '${exeName}' -ErrorAction SilentlyContinue)) { break }`,
-      "}",
+      `}`,
       `Get-Process -Name '${exeName}' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue`,
-      "Start-Sleep -Milliseconds 400",
-      `Start-Process -FilePath '${setupPath.replace(/'/g, "''")}' -ArgumentList '/S' -Wait`,
-      `Start-Process -FilePath '${exePath.replace(/'/g, "''")}'`
+      `Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($dir, [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
+      `Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -like '*Studify CA\\tracker.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`,
+      `for ($i = 0; $i -lt 20; $i++) {`,
+      `  try { $fs = [IO.File]::Open($exe, 'Open', 'ReadWrite', 'None'); $fs.Close(); break } catch { Start-Sleep -Milliseconds 300 }`,
+      `}`,
+      `Unblock-File -Path $setup -ErrorAction SilentlyContinue`,
+      `Log 'Launching one-click installer'`,
+      `$p = Start-Process -FilePath $setup -Wait -PassThru`,
+      `Log ('Installer exit code: ' + $p.ExitCode)`,
+      `Start-Sleep -Seconds 1`,
+      `$defExe = Join-Path $env:LOCALAPPDATA 'Programs\\studify-ca-desktop\\Studify CA.exe'`,
+      `if (-not (Test-Path $exe) -and (Test-Path $defExe)) { $exe = $defExe; $dir = Split-Path $defExe }`,
+      `if (Test-Path $exe) {`,
+      `  $ws = New-Object -ComObject WScript.Shell`,
+      `  $sm = Join-Path ([Environment]::GetFolderPath('Programs')) 'Studify CA.lnk'`,
+      `  $dk = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Studify CA.lnk'`,
+      `  foreach ($lnk in @($sm, $dk)) {`,
+      `    if (-not (Test-Path $lnk)) {`,
+      `      try {`,
+      `        $sc = $ws.CreateShortcut($lnk)`,
+      `        $sc.TargetPath = $exe`,
+      `        $sc.WorkingDirectory = $dir`,
+      `        $sc.IconLocation = "$exe,0"`,
+      `        $sc.Save()`,
+      `        Log ('Created shortcut: ' + $lnk)`,
+      `      } catch { Log ('Shortcut err: ' + $_) }`,
+      `    }`,
+      `  }`,
+      `  if (-not (Get-Process -Name '${exeName}' -ErrorAction SilentlyContinue)) {`,
+      `    Log 'Relaunching Studify CA'`,
+      `    Start-Process -FilePath $exe`,
+      `  }`,
+      `} else { Log 'ERROR: Studify CA.exe not found after install' }`
     ].join('\r\n');
     fs.writeFileSync(psScript, '\uFEFF' + psBody, 'utf8');
     spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', psScript], {
       detached: true, stdio: 'ignore', windowsHide: true
     }).unref();
-    setTimeout(() => { quitting = true; app.quit(); }, 300);
+    setTimeout(() => { quitting = true; app.quit(); }, 350);
     return { ok: true, version: info.latest };
   } catch (e) {
     updBusy = false;
