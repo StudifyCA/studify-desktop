@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-// Only pages from studifyca.github.io can load in this window (see main.js),
+// Only pages from studify.studifyca-official.workers.dev can load in this window (see main.js),
 // so only the Studify CA app can use this bridge.
 contextBridge.exposeInMainWorld('studifyDesktop', {
   isDesktop: true,

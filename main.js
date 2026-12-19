@@ -4,8 +4,8 @@ const https = require('https');
 const path = require('path');
 const fs = require('fs');
 
-const APP_URL = 'https://studifyca.github.io/Studify/';
-const APP_HOST = 'studifyca.github.io';
+const APP_URL = 'https://studify.studifyca-official.workers.dev/';
+const APP_HOST = 'studify.studifyca-official.workers.dev';
 
 let win = null, blockerWin = null, quitting = false, tracker = null;
 
