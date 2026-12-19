@@ -28,4 +28,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           PKG_VER=$(node -p "require('./package.json').version")
-          gh release create "v1.0.${{ github.run_number }}" dist/Studify-CA-Setup.exe --title "Studify CA for Windows v1.0.${{ github.run_number }}" --notes "appVersion:${PKG_VER} appBuild:${{ github.run_number }} — Download Studify-CA-Setup.exe and run it."
+          gh release create "v1.0.${{ github.run_number }}" dist/Studify-CA-Setup.exe --title "Studify CA for Windows (v1)" --notes "appVersion:${PKG_VER} appBuild:${{ github.run_number }} — Direct in-app update."
