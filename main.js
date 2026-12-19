@@ -390,12 +390,12 @@ async function checkDesktopUpdate() {
   updCache = { available, current, latest, build: remoteBuild, localBuild: LOCAL_BUILD, tag: rel.tag_name || '', url: asset.browser_download_url, size: asset.size || 0 };
   return updCache;
 }
-async function installDesktopUpdate() {
+async function installDesktopUpdate(force = false) {
   if (updBusy) return { ok: false, error: 'Update already in progress' };
   updBusy = true;
   try {
-    const info = (updCache && updCache.available) ? updCache : await checkDesktopUpdate();
-    if (!info || !info.available || !info.url) { updBusy = false; return { ok: false, error: 'No newer update available' }; }
+    const info = (updCache && (updCache.available || (force && updCache.url))) ? updCache : await checkDesktopUpdate();
+    if (!info || (!info.available && !force) || !info.url) { updBusy = false; return { ok: false, error: 'No newer update available' }; }
     const setupPath = path.join(app.getPath('temp'), `Studify-CA-Setup-${info.latest}.exe`);
     const partPath = setupPath + '.part';
     try { if (fs.existsSync(partPath)) fs.unlinkSync(partPath); } catch (e) {}
@@ -453,7 +453,7 @@ async function installDesktopUpdate() {
 ipcMain.handle('studify:checkupdate', async () => {
   try { return await checkDesktopUpdate(); } catch (e) { return { available: false, current: app.getVersion(), error: String(e && e.message || 'Check failed') }; }
 });
-ipcMain.handle('studify:installupdate', () => installDesktopUpdate());
+ipcMain.handle('studify:installupdate', (_e, force) => installDesktopUpdate(!!force));
 
 /* ---------------- start ---------------- */
 app.whenReady().then(() => {

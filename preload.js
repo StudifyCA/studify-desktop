@@ -19,7 +19,7 @@ contextBridge.exposeInMainWorld('studifyDesktop', {
   minimizeWindow: (hwnd) => ipcRenderer.invoke('studify:minwin', hwnd),
   closeApp: (proc) => ipcRenderer.invoke('studify:closeapp', String(proc || '')),
   checkUpdate: () => ipcRenderer.invoke('studify:checkupdate'),
-  installUpdate: () => ipcRenderer.invoke('studify:installupdate'),
+  installUpdate: (force) => ipcRenderer.invoke('studify:installupdate', !!force),
   onUpdateProgress: (cb) => {
     ipcRenderer.removeAllListeners('studify:update');
     ipcRenderer.on('studify:update', (_e, u) => { try { cb(u); } catch (e) {} });
